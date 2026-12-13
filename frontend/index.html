@@ -112,8 +112,20 @@
           <label for="customer-name">Full name</label>
           <input id="customer-name" name="name" required maxlength="100" placeholder="Your name">
 
-          <label for="customer-email">Email address</label>
-          <input id="customer-email" name="email" type="email" required placeholder="you@example.com">
+          <fieldset class="receipt-email-choice">
+            <legend>Would you like to receive a copy of your receipt via email?</legend>
+            <label>
+              <input type="radio" name="receipt-email" value="yes">
+              Yes, send me a receipt via email.
+            </label>
+            <label>
+              <input type="radio" name="receipt-email" value="no" checked>
+              No, just show my receipt here.
+            </label>
+          </fieldset>
+
+          <label for="customer-email">Email address <span>(optional)</span></label>
+          <input id="customer-email" name="email" type="email" placeholder="you@example.com">
 
           <button class="primary-button full-button" type="submit">
             PLACE PURCHASE

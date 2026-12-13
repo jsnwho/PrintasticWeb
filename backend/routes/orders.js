@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const { randomUUID } = require("node:crypto");
 const { calculateOrder } = require("../services/cobolService");
 const { getUploadedFile } = require("../services/uploadService");
 
@@ -213,6 +214,8 @@ router.post("/orders/calculate", async (req, res) => {
     const summary = items.map((item, index) => ({
       productId: item.id,
       name: item.name,
+      size: item.size,
+      unit: item.unit,
       price: item.price,
       quantity: item.quantity,
       subtotal: setSubtotals[index],
@@ -240,6 +243,7 @@ router.post("/orders", async (req, res) => {
     const customer = req.body.customer || {};
     const name = String(customer.name || "").trim();
     const email = String(customer.email || "").trim();
+    const emailReceiptRequested = req.body.emailReceiptRequested === true;
 
     if (!name || name.length > 100) {
       return res.status(400).json({
@@ -248,7 +252,8 @@ router.post("/orders", async (req, res) => {
       });
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if ((email || emailReceiptRequested) &&
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({
         success: false,
         message: "Please enter a valid email address."
@@ -269,19 +274,26 @@ router.post("/orders", async (req, res) => {
     }
 
     const order = {
-      orderId: `CP-${orderCounter++}`,
+      orderId: `CP-${randomUUID().toUpperCase()}`,
       customer: { name, email },
       items: items.map((item, index) => ({
         productId: item.id,
         name: item.name,
+        size: item.size,
+        unit: item.unit,
         price: item.price,
         quantity: item.quantity,
         subtotal: setSubtotals[index],
         personalization: item.personalization
       })),
+      subtotal: result.total,
+      discounts: 0,
+      fees: 0,
       total: result.total,
       status: "Confirmed",
       calculationEngine: "GnuCOBOL",
+      emailReceiptRequested,
+      emailDeliveryStatus: emailReceiptRequested ? "unavailable" : "not-requested",
       createdAt: new Date().toISOString()
     };
 

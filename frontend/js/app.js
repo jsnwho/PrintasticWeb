@@ -3,6 +3,8 @@ const API = "/api";
 const cart = new Map();
 let products = [];
 let currentQuote = null;
+let completedOrder = null;
+let orderSubmissionInProgress = false;
 let activePhotoIndex = 0;
 let replacingPhotoIndex = null;
 let personalizationDraft = null;
@@ -19,6 +21,8 @@ const calculateButton = document.getElementById("calculate-button");
 const quoteResult = document.getElementById("quote-result");
 const checkoutForm = document.getElementById("checkout-form");
 const orderResult = document.getElementById("order-result");
+const customerEmail = document.getElementById("customer-email");
+const openPersonalizerButton = document.getElementById("open-personalizer");
 
 const personalizer = document.getElementById("personalizer");
 const personalizationCards = document.getElementById("personalization-cards");
@@ -93,7 +97,7 @@ function renderProducts() {
           <p class="product-size">${product.size}</p>
           <p class="product-price">${money(product.price)} / ${product.unit}</p>
           <p class="stock-note">${outOfStock ? "Out of stock" : `${product.stock} available`}</p>
-          <button type="button" class="add-button" data-add-id="${product.id}" ${outOfStock || quantity >= product.stock ? "disabled" : ""}>
+          <button type="button" class="add-button" data-add-id="${product.id}" ${outOfStock || quantity >= product.stock || completedOrder ? "disabled" : ""}>
             <span class="button-icon bag-icon" aria-hidden="true"></span>
             ${quantity > 0 ? `ADD ANOTHER · ${quantity} IN BAG` : "ADD TO CART"}
           </button>
@@ -190,6 +194,7 @@ function getOrderItems() {
 }
 
 grid.addEventListener("click", event => {
+  if (completedOrder) return;
   const button = event.target.closest("[data-add-id]");
   if (!button) return;
   const productId = button.dataset.addId;
@@ -204,6 +209,7 @@ grid.addEventListener("click", event => {
 });
 
 cartItems.addEventListener("click", event => {
+  if (completedOrder) return;
   const button = event.target.closest("button[data-action]");
   if (!button) return;
   const { action, cartKey } = button.dataset;
@@ -226,6 +232,7 @@ cartItems.addEventListener("click", event => {
 });
 
 cartItems.addEventListener("change", event => {
+  if (completedOrder) return;
   const input = event.target.closest("input[data-action='quantity']");
   if (!input) return;
   const entry = cart.get(input.dataset.cartKey);
@@ -243,6 +250,7 @@ cartItems.addEventListener("change", event => {
 });
 
 calculateButton.addEventListener("click", async () => {
+  if (completedOrder) return;
   const hasUnpersonalizedItems = Array.from(cart.values()).some(entry => entry.kind === "standard");
   if (hasUnpersonalizedItems) {
     quoteResult.innerHTML = '<p class="error-message">Personalize every Shopping Bag variation before checkout.</p>';
@@ -283,48 +291,189 @@ calculateButton.addEventListener("click", async () => {
   }
 });
 
+function renderOrderReceipt(order) {
+  const date = new Intl.DateTimeFormat("en-PH", {
+    dateStyle: "long",
+    timeStyle: "short"
+  }).format(new Date(order.createdAt));
+  const borderNames = {
+    "classic-white": "Classic White border",
+    "minimal-border": "Minimal Border",
+    "full-photo": "Full Photo / No Caption Area"
+  };
+  const setNumbers = new Map();
+  const lineItems = order.items.map(item => {
+    let setLabel = "";
+    if (item.personalization) {
+      const setNumber = (setNumbers.get(item.productId) || 0) + 1;
+      setNumbers.set(item.productId, setNumber);
+      setLabel = `Set ${setNumber}`;
+    }
+    const variation = [
+      item.size,
+      item.unit,
+      setLabel,
+      item.personalization
+        ? `${item.personalization.photos.length} personalized photo${item.personalization.photos.length === 1 ? "" : "s"} · ${borderNames[item.personalization.border] || "Custom border"}`
+        : ""
+    ].filter(Boolean).map(escapePersonalizationHtml).join(" · ");
+
+    return `
+      <article class="receipt-item">
+        <div class="receipt-item-heading">
+          <div>
+            <h4>${escapePersonalizationHtml(item.name)}</h4>
+            <p>${variation}</p>
+          </div>
+          <strong>Qty ${item.quantity}</strong>
+        </div>
+        <div class="receipt-item-prices">
+          <span>${money(item.price)} × ${item.quantity}</span>
+          <strong>${money(item.subtotal)}</strong>
+        </div>
+      </article>
+    `;
+  }).join("");
+
+  const emailNotice = order.emailReceiptRequested && order.emailDeliveryStatus === "unavailable"
+    ? `<p class="receipt-email-notice">Email delivery is not configured, so your receipt is available here instead.</p>`
+    : "";
+  const emailLine = order.customer.email
+    ? `<p>${escapePersonalizationHtml(order.customer.email)}</p>`
+    : "";
+
+  return `
+    <section class="order-receipt" aria-labelledby="receipt-heading">
+      <div class="receipt-brand">
+        <span class="brand">Printastic</span>
+        <span>ORDER RECEIPT</span>
+      </div>
+      <h2 id="receipt-heading">Thank you, ${escapePersonalizationHtml(order.customer.name)}.</h2>
+      <p class="receipt-confirmation">Your order is confirmed.</p>
+      <dl class="receipt-meta">
+        <div><dt>Order reference</dt><dd>${escapePersonalizationHtml(order.orderId)}</dd></div>
+        <div><dt>Order date</dt><dd>${escapePersonalizationHtml(date)}</dd></div>
+        <div><dt>Status</dt><dd>${escapePersonalizationHtml(order.status)}</dd></div>
+      </dl>
+      <div class="receipt-customer">
+        <h3>Customer</h3>
+        <p>${escapePersonalizationHtml(order.customer.name)}</p>
+        ${emailLine}
+      </div>
+      <div class="receipt-items">
+        <h3>Order details</h3>
+        ${lineItems}
+      </div>
+      <dl class="receipt-totals">
+        <div><dt>Subtotal</dt><dd>${money(order.subtotal)}</dd></div>
+        <div><dt>Discounts</dt><dd>−${money(order.discounts)}</dd></div>
+        <div><dt>Fees</dt><dd>${money(order.fees)}</dd></div>
+        <div class="receipt-grand-total"><dt>Order total</dt><dd>${money(order.total)}</dd></div>
+      </dl>
+      ${emailNotice}
+      <button type="button" class="primary-button full-button" id="continue-shopping">Continue Shopping</button>
+    </section>
+  `;
+}
+
+function continueShopping() {
+  const previewUrls = new Set();
+  for (const entry of cart.values()) {
+    for (const photo of entry.personalization?.photos || []) {
+      previewUrls.add(photo.previewUrl);
+    }
+  }
+  for (const draft of personalizationDrafts.values()) {
+    for (const photo of draft.photos) previewUrls.add(photo.previewUrl);
+  }
+  previewUrls.forEach(url => URL.revokeObjectURL(url));
+
+  completedOrder = null;
+  currentQuote = null;
+  orderSubmissionInProgress = false;
+  cart.clear();
+  personalizationDrafts.clear();
+  activeCardPhotoIndices.clear();
+  personalizationDraft = null;
+  editingCartKey = null;
+  checkoutForm.reset();
+  customerEmail.required = false;
+  checkoutForm.hidden = true;
+  orderResult.innerHTML = "";
+  calculateButton.hidden = false;
+  cartItems.inert = false;
+  grid.inert = false;
+  openPersonalizerButton.disabled = false;
+  renderCart();
+  renderProducts();
+  grid.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+orderResult.addEventListener("click", event => {
+  if (event.target.closest("#continue-shopping")) continueShopping();
+});
+
+checkoutForm.querySelectorAll('input[name="receipt-email"]').forEach(input => {
+  input.addEventListener("change", () => {
+    customerEmail.required = checkoutForm.elements["receipt-email"].value === "yes";
+  });
+});
+customerEmail.required = checkoutForm.elements["receipt-email"].value === "yes";
+
 checkoutForm.addEventListener("submit", async event => {
   event.preventDefault();
+  if (orderSubmissionInProgress || completedOrder) return;
   if (!currentQuote) {
     alert("Please calculate your order first.");
     return;
   }
+  const emailReceiptRequested = checkoutForm.elements["receipt-email"].value === "yes";
   const customer = {
     name: document.getElementById("customer-name").value.trim(),
-    email: document.getElementById("customer-email").value.trim()
+    email: customerEmail.value.trim()
   };
   const submitButton = checkoutForm.querySelector("button");
+  orderSubmissionInProgress = true;
   submitButton.disabled = true;
   submitButton.textContent = "PLACING PURCHASE...";
   try {
     const response = await fetch(`${API}/orders`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customer, items: getOrderItems() })
+      body: JSON.stringify({ customer, emailReceiptRequested, items: getOrderItems() })
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.message);
-    orderResult.innerHTML = `
-      <div class="success-message">
-        <h3>Thank you, ${data.order.customer.name}!</h3>
-        <p>Your purchase is confirmed.</p>
-        <p>Order reference: <strong>${data.order.orderId}</strong></p>
-        ${data.order.items.map(item => `<p>${item.name} × ${item.quantity}${item.personalization ? " personalized prints" : ""}</p>`).join("")}
-        <p class="confirmation-total">Final total: <strong>${money(data.order.total)}</strong></p>
-        <p>Calculated by ${data.order.calculationEngine}</p>
-      </div>
-    `;
-    cart.clear();
-    currentQuote = null;
+    if (!response.ok || !data.success || !data.order) {
+      throw new Error(data.message || "Unable to place your order.");
+    }
+    completedOrder = data.order;
+    orderResult.innerHTML = renderOrderReceipt(completedOrder);
     checkoutForm.hidden = true;
-    checkoutForm.reset();
-    renderCart();
+    calculateButton.hidden = true;
+    cartItems.inert = true;
+    grid.inert = true;
+    personalizer.hidden = true;
+    openPersonalizerButton.disabled = true;
+    orderResult.scrollIntoView({ behavior: "smooth", block: "center" });
+  } catch (error) {
+    orderResult.innerHTML = `<p class="error-message">${escapePersonalizationHtml(error.message)}</p>`;
+    return;
+  } finally {
+    if (!completedOrder) {
+      orderSubmissionInProgress = false;
+      submitButton.disabled = false;
+      submitButton.textContent = "PLACE PURCHASE";
+    }
+  }
+
+  orderSubmissionInProgress = false;
+  try {
     await loadProducts();
   } catch (error) {
-    orderResult.innerHTML = `<p class="error-message">${error.message}</p>`;
-  } finally {
-    submitButton.disabled = false;
-    submitButton.textContent = "PLACE PURCHASE";
+    const warning = document.createElement("p");
+    warning.className = "error-message";
+    warning.textContent = `Your order is confirmed, but product availability could not be refreshed: ${error.message}`;
+    orderResult.querySelector(".order-receipt").append(warning);
   }
 });
 
@@ -763,13 +912,17 @@ function renderPersonalizationCards() {
     const photoList = draft.photos.map((photo, index) => `
       <div class="personalization-photo" data-photo-index="${index}" data-product-id="${productId}">
         <img src="${photo.previewUrl}" alt="${product.name} photo ${index + 1}">
-        <div class="personalization-photo-fields">
-          <input type="text" maxlength="40" data-photo-field="caption" value="${escapePersonalizationHtml(photo.caption)}" placeholder="Caption">
-          <input type="text" maxlength="20" data-photo-field="date" value="${escapePersonalizationHtml(photo.date)}" placeholder="Date">
-          <input type="text" maxlength="80" data-photo-field="message" value="${escapePersonalizationHtml(photo.message)}" placeholder="Name or message">
-          <label>Zoom <input type="range" min="1" max="3" step="0.1" data-photo-field="zoom" value="${photo.zoom}"></label>
-          <label>Horizontal <input type="range" min="0" max="100" step="1" data-photo-field="positionX" value="${photo.positionX}"></label>
-          <label>Vertical <input type="range" min="0" max="100" step="1" data-photo-field="positionY" value="${photo.positionY}"></label>
+        <div class="personalization-photo-controls">
+          <div class="personalization-photo-fields">
+            <input type="text" maxlength="40" data-photo-field="caption" value="${escapePersonalizationHtml(photo.caption)}" placeholder="Caption">
+            <input type="text" maxlength="20" data-photo-field="date" value="${escapePersonalizationHtml(photo.date)}" placeholder="Date">
+            <input type="text" maxlength="80" data-photo-field="message" value="${escapePersonalizationHtml(photo.message)}" placeholder="Name or message">
+          </div>
+          <div class="personalization-photo-positioning">
+            <label>Zoom <input type="range" min="1" max="3" step="0.1" data-photo-field="zoom" value="${photo.zoom}"></label>
+            <label>Horizontal <input type="range" min="0" max="100" step="1" data-photo-field="positionX" value="${photo.positionX}"></label>
+            <label>Vertical <input type="range" min="0" max="100" step="1" data-photo-field="positionY" value="${photo.positionY}"></label>
+          </div>
         </div>
         <div class="personalization-photo-actions">
           <button type="button" data-card-action="preview-photo" data-product-id="${productId}" data-photo-index="${index}">Preview</button>
@@ -798,19 +951,37 @@ function renderPersonalizationCards() {
         <p class="personalization-rule">Maximum of 10 photos per set. To order more than 10 prints, save this set, then create another set.</p>
         <div class="personalized-set-list">${existingSetsText}</div>
         ${remaining > 0 || isEditing ? `
-          <label class="upload-drop card-upload" for="card-upload-${productId}">
-            <strong>Upload Photos</strong>
-            <span>JPG, PNG or WebP · up to 10 MB each</span>
-          </label>
-          <input id="card-upload-${productId}" type="file" data-card-upload="${productId}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
-          <label class="control-label" for="card-border-${productId}">Border style</label>
-          <select id="card-border-${productId}" class="personalizer-select" data-card-border="${productId}">
-            <option value="classic-white" ${draft.border === "classic-white" ? "selected" : ""}>Classic White</option>
-            <option value="minimal-border" ${draft.border === "minimal-border" ? "selected" : ""}>Minimal Border</option>
-            <option value="full-photo" ${draft.border === "full-photo" ? "selected" : ""}>Full Photo / No Caption Area</option>
-          </select>
-          <p class="physical-count">${draft.photos.length} uploaded · ${draft.photos.length} physical print${draft.photos.length === 1 ? "" : "s"}</p>
-          <div class="personalization-photo-list">${photoList}</div>
+          <section class="personalization-step personalization-step-upload" aria-labelledby="upload-step-${productId}">
+            <div class="personalization-step-heading">
+              <span class="personalization-step-number">STEP 01</span>
+              <h4 id="upload-step-${productId}">Upload Your Photos</h4>
+            </div>
+            <label class="upload-drop card-upload" for="card-upload-${productId}">
+              <strong>Choose photos to upload</strong>
+              <span>JPG, PNG or WebP · up to 10 MB each</span>
+            </label>
+            <input id="card-upload-${productId}" type="file" data-card-upload="${productId}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
+          </section>
+          <section class="personalization-step personalization-step-border" aria-labelledby="border-step-${productId}">
+            <div class="personalization-step-heading">
+              <span class="personalization-step-number">STEP 02</span>
+              <h4 id="border-step-${productId}">Choose Your Border Style</h4>
+            </div>
+            <label class="control-label" for="card-border-${productId}">Border style <span>Customize the finish of your print</span></label>
+            <select id="card-border-${productId}" class="personalizer-select" data-card-border="${productId}">
+              <option value="classic-white" ${draft.border === "classic-white" ? "selected" : ""}>Classic White</option>
+              <option value="minimal-border" ${draft.border === "minimal-border" ? "selected" : ""}>Minimal Border</option>
+              <option value="full-photo" ${draft.border === "full-photo" ? "selected" : ""}>Full Photo / No Caption Area</option>
+            </select>
+          </section>
+          <section class="personalization-step personalization-step-photos" aria-labelledby="photos-step-${productId}">
+            <div class="personalization-step-heading">
+              <span class="personalization-step-number">STEP 03</span>
+              <h4 id="photos-step-${productId}">Customize Each Photo</h4>
+            </div>
+            <p class="physical-count">${draft.photos.length} uploaded · ${draft.photos.length} physical print${draft.photos.length === 1 ? "" : "s"}</p>
+            <div class="personalization-photo-list">${photoList}</div>
+          </section>
           <button type="button" class="primary-button" data-card-action="save-set" data-product-id="${productId}" ${draft.photos.length < 1 ? "disabled" : ""}>Save Personalized Set</button>
         ` : `
           <button type="button" class="secondary-button" data-card-action="create-set" data-product-id="${productId}">Create Another Set</button>
