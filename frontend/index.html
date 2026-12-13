@@ -17,6 +17,7 @@
   <nav>
     <a href="#home">Home</a>
     <a href="#shop">Shop</a>
+    <a href="#personalize">Personalize</a>
   </nav>
   <a href="#cart" class="cart-link">
     Bag <span id="cart-count">0</span>
@@ -29,23 +30,13 @@
       <p class="eyebrow">MADE TO KEEP, MADE WITH LOVE</p>
       <h1>Your moments,<br><em>beautifully printed.</em></h1>
       <p class="hero-description">
-        From photographs to personalized keepsakes,
-        let's turn your favorite moments into something you can hold.
+        Let's turn your favorite moments into something you can hold.
       </p>
       <a href="#shop" class="primary-button">Explore the collection <span>↗</span></a>
-      <p class="hero-note">Thoughtfully printed in the Philippines.</p>
     </div>
-    <div class="hero-art">
-      <div class="art-card art-back">
-        <div class="art-photo photo-two">✿</div>
-        <span>the little moments</span>
-      </div>
-      <div class="art-card art-front">
-        <div class="art-photo photo-one">♡</div>
-        <span>favorite memories</span>
-      </div>
-      <div class="art-stamp">PRINTED<br>WITH LOVE</div>
-    </div>
+<div class="hero-art">
+    <img src="assets/printastic-hero.png" alt="Personalized Instax-style photo prints" class="hero-product-image">
+</div>
   </section>
 
   <section class="shop-section" id="shop">
@@ -65,7 +56,7 @@
     <div>
       <p class="eyebrow">PERSONALIZED PHOTO PRINTS</p>
       <h2>Make It Yours</h2>
-      <p>Your favorite moments, printed your way. Upload your photos, add a personal touch, and turn them into something worth keeping.</p>
+      <p> Add a variation to your bag, upload your photos, and give each print a personal touch. Turn your favorite moments into something worth keeping. </p>
       <button type="button" class="primary-button" id="open-personalizer">Personalize Your Prints <span>↗</span></button>
     </div>
   </section>
@@ -79,56 +70,8 @@
       <button type="button" class="personalizer-close" id="close-personalizer" aria-label="Close personalization">Close</button>
     </div>
 
-    <div class="personalizer-layout">
-      <div class="personalizer-controls">
-        <div class="personalizer-step">
-          <div class="step-heading"><span>1</span><h3>Choose a format</h3></div>
-          <div id="format-options" class="format-options"></div>
-        </div>
-
-        <div class="personalizer-step">
-          <div class="step-heading"><span>2</span><h3>Upload photos</h3></div>
-          <label class="upload-drop" for="photo-upload">
-            <strong>Choose photos</strong>
-            <span>JPG, PNG or WebP · up to 10 MB each · maximum 10 photos</span>
-          </label>
-          <input id="photo-upload" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
-          <input id="replace-photo" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
-          <p id="upload-error" class="error-message" role="alert"></p>
-          <div id="photo-list" class="photo-list"></div>
-        </div>
-
-        <div class="personalizer-step">
-          <div class="step-heading"><span>3</span><h3>Customize</h3></div>
-          <label class="control-label" for="border-style">Border style</label>
-          <select id="border-style" class="personalizer-select">
-            <option value="classic-white">Classic White</option>
-            <option value="minimal-border">Minimal Border</option>
-            <option value="full-photo">Full Photo / No Caption Area</option>
-          </select>
-
-          <label class="control-label" for="copies-per-photo">Copies of each unique photo</label>
-          <div class="personalizer-quantity">
-            <button type="button" id="copies-minus" aria-label="Decrease copies">−</button>
-            <input id="copies-per-photo" type="number" min="1" max="100" step="1" value="1">
-            <button type="button" id="copies-plus" aria-label="Increase copies">+</button>
-          </div>
-          <p id="physical-count" class="physical-count">0 unique photos · 0 physical prints</p>
-        </div>
-      </div>
-
-      <aside class="preview-column">
-        <p class="eyebrow">LIVE PREVIEW</p>
-        <div id="print-preview" class="print-preview" aria-live="polite"></div>
-        <p class="preview-disclaimer">This preview represents your requested design and may differ slightly from final printed output.</p>
-      </aside>
-    </div>
-
-    <div id="personalization-summary" class="personalization-summary" hidden></div>
-
-    <div class="personalizer-actions" id="personalizer-editor-actions">
-      <button type="button" class="secondary-button" id="review-personalization">Review Personalization</button>
-    </div>
+    <p class="personalization-rule">Personalize only the variations in your Shopping Bag. Upload up to 10 different photos per set. Each photo becomes one print. Need more? Create another set.</p>
+    <div id="personalization-cards" class="personalization-cards"></div>
   </section>
 
   <section class="shopping-section" id="cart">
@@ -137,7 +80,6 @@
         <p class="eyebrow">YOUR SELECTION</p>
         <h2><span class="heading-icon bag-icon" aria-hidden="true"></span>Shopping bag</h2>
       </div>
-      <p>Almost yours.</p>
     </div>
 
     <div class="cart-layout">

@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const { spawn } = require("node:child_process");
 const test = require("node:test");
 
@@ -132,7 +133,6 @@ test("Personalization uploads and COBOL checkout", async t => {
   const personalization = {
     formatId: "square-instant",
     border: "classic-white",
-    copiesPerPhoto: 2,
     photos: [{
       reference: upload.photos[0].reference,
       caption: "Summer 2026",
@@ -151,7 +151,7 @@ test("Personalization uploads and COBOL checkout", async t => {
     body: JSON.stringify({
       items: [{
         productId: "square-instant",
-        quantity: 2,
+        quantity: 1,
         personalization
       }]
     })
@@ -159,7 +159,8 @@ test("Personalization uploads and COBOL checkout", async t => {
   const calculation = await calculateResponse.json();
   assert.equal(calculateResponse.status, 200);
   assert.equal(calculation.calculationEngine, "GnuCOBOL");
-  assert.equal(calculation.total, 20);
+  assert.equal(calculation.items[0].quantity, 1);
+  assert.equal(calculation.total, 10);
   assert.equal(calculation.items[0].personalization.photos[0].caption, "Summer 2026");
 
   const purchaseResponse = await fetch(`${personalizationUrl}/api/orders`, {
@@ -169,7 +170,7 @@ test("Personalization uploads and COBOL checkout", async t => {
       customer: { name: "Personalized Buyer", email: "personal@example.com" },
       items: [{
         productId: "square-instant",
-        quantity: 2,
+        quantity: 1,
         personalization
       }]
     })
@@ -177,6 +178,27 @@ test("Personalization uploads and COBOL checkout", async t => {
   const purchase = await purchaseResponse.json();
   assert.equal(purchaseResponse.status, 201);
   assert.equal(purchase.order.status, "Confirmed");
-  assert.equal(purchase.order.total, 20);
+  assert.equal(purchase.order.items[0].quantity, 1);
+  assert.equal(purchase.order.total, 10);
   assert.equal(purchase.order.items[0].personalization.photos[0].caption, "Summer 2026");
+
+  const script = fs.readFileSync("frontend/js/app.js", "utf8");
+  assert.match(script, /action === "remove-photo"/);
+  assert.match(script, /draft\.photos\.splice\(index, 1\)/);
+  assert.match(script, /Maximum of 10 photos per set/);
+  assert.match(script, /attemptedCount/);
+});
+
+test("Cart personalizer includes independent Live Preview cards", () => {
+  const html = fs.readFileSync("frontend/index.html", "utf8");
+  const script = fs.readFileSync("frontend/js/app.js", "utf8");
+  const css = fs.readFileSync("frontend/css/style.css", "utf8");
+  assert.match(html, /id="personalization-cards"/);
+  assert.doesNotMatch(html, /Copies of each unique photo/);
+  assert.match(script, /renderPersonalizationCards/);
+  assert.match(script, /buildCardLivePreview/);
+  assert.match(script, /activeCardPhotoIndices/);
+  assert.match(css, /\.card-live-preview/);
+  assert.match(css, /\.card-preview-frame\.mini/);
+  assert.match(css, /\.card-preview-frame\.wide/);
 });

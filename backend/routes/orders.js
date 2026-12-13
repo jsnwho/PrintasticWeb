@@ -43,10 +43,8 @@ let orderCounter = 1001;
 const orders = [];
 
 function prepareItems(requestItems) {
-  if (!Array.isArray(requestItems) ||
-      requestItems.length === 0 ||
-      requestItems.length > 10) {
-    throw new Error("Please select between 1 and 10 products.");
+  if (!Array.isArray(requestItems) || requestItems.length === 0) {
+    throw new Error("Please select at least one product set.");
   }
 
   const prepared = [];
@@ -70,6 +68,19 @@ function prepareItems(requestItems) {
         throw new Error("Invalid personalization details.");
       }
 
+      if (personalization.formatId !== undefined && personalization.formatId !== product.id) {
+        throw new Error("The selected photo set does not match the product variation.");
+      }
+
+      if (personalization.copiesPerPhoto !== undefined && personalization.copiesPerPhoto !== 1) {
+        throw new Error("Each uploaded photo represents exactly one physical print.");
+      }
+
+      if (Number.isSafeInteger(item.quantity) && item.quantity > 0 &&
+          item.quantity !== personalization.photos.length) {
+        throw new Error("The submitted print quantity must match the number of uploaded photos in this set.");
+      }
+
       if (!Array.isArray(personalization.photos) ||
           personalization.photos.length < 1 ||
           personalization.photos.length > 10) {
@@ -87,10 +98,15 @@ function prepareItems(requestItems) {
         throw new Error("Copies per photo must be a positive whole number.");
       }
 
+      const uniqueReferences = new Set();
       for (const photo of personalization.photos) {
         if (!photo.reference || !getUploadedFile(photo.reference)) {
           throw new Error("One or more uploaded photos are no longer available.");
         }
+        if (uniqueReferences.has(photo.reference)) {
+          throw new Error("Each uploaded photo reference must be unique within a set.");
+        }
+        uniqueReferences.add(photo.reference);
         if (typeof photo.caption !== "string" ||
             photo.caption.length > 40 ||
             typeof photo.date !== "string" ||
@@ -112,13 +128,17 @@ function prepareItems(requestItems) {
       }
     }
 
+    const physicalQuantity = personalization
+      ? personalization.photos.length
+      : item.quantity;
+
     stockRequested.set(
       product.id,
-      (stockRequested.get(product.id) || 0) + item.quantity
+      (stockRequested.get(product.id) || 0) + physicalQuantity
     );
     prepared.push({
       ...product,
-      quantity: item.quantity,
+      quantity: physicalQuantity,
       personalization: personalization || null
     });
   }
@@ -131,6 +151,36 @@ function prepareItems(requestItems) {
   }
 
   return prepared;
+}
+
+function aggregateItemsForCobol(items) {
+  const aggregated = new Map();
+  for (const item of items) {
+    if (!aggregated.has(item.id)) {
+      aggregated.set(item.id, { ...item, quantity: 0 });
+    }
+    aggregated.get(item.id).quantity += item.quantity;
+  }
+  return Array.from(aggregated.values());
+}
+
+function getSetSubtotals(items, cobolResult) {
+  const aggregate = aggregateItemsForCobol(items);
+  const cobolByProduct = new Map();
+  cobolResult.items.forEach((entry, index) => {
+    cobolByProduct.set(aggregate[index].id, entry.subtotal);
+  });
+
+  const totalsByProduct = new Map();
+  for (const item of items) {
+    totalsByProduct.set(item.id, (totalsByProduct.get(item.id) || 0) + item.quantity);
+  }
+
+  return items.map(item => {
+    const quantity = totalsByProduct.get(item.id);
+    const aggregateSubtotal = cobolByProduct.get(item.id);
+    return Number((aggregateSubtotal * item.quantity / quantity).toFixed(2));
+  });
 }
 
 function getPublicProducts() {
@@ -156,14 +206,16 @@ router.post("/orders/calculate", async (req, res) => {
   try {
     const items = prepareItems(req.body.items);
 
-    const result = await calculateOrder(items);
+    const cobolItems = aggregateItemsForCobol(items);
+    const result = await calculateOrder(cobolItems);
+    const setSubtotals = getSetSubtotals(items, result);
 
     const summary = items.map((item, index) => ({
       productId: item.id,
       name: item.name,
       price: item.price,
       quantity: item.quantity,
-      subtotal: result.items[index].subtotal,
+      subtotal: setSubtotals[index],
       personalization: item.personalization
     }));
 
@@ -206,7 +258,9 @@ router.post("/orders", async (req, res) => {
     const items = prepareItems(req.body.items);
 
     // Check and calculate through COBOL before changing inventory.
-    const result = await calculateOrder(items);
+    const cobolItems = aggregateItemsForCobol(items);
+    const result = await calculateOrder(cobolItems);
+    const setSubtotals = getSetSubtotals(items, result);
 
     // Update stock only after successful COBOL validation.
     for (const item of items) {
@@ -222,7 +276,7 @@ router.post("/orders", async (req, res) => {
         name: item.name,
         price: item.price,
         quantity: item.quantity,
-        subtotal: result.items[index].subtotal,
+        subtotal: setSubtotals[index],
         personalization: item.personalization
       })),
       total: result.total,

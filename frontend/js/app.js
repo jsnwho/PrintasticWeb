@@ -6,6 +6,9 @@ let currentQuote = null;
 let activePhotoIndex = 0;
 let replacingPhotoIndex = null;
 let personalizationDraft = null;
+let editingCartKey = null;
+const personalizationDrafts = new Map();
+const activeCardPhotoIndices = new Map();
 
 const grid = document.getElementById("product-grid");
 const cartItems = document.getElementById("cart-items");
@@ -18,6 +21,7 @@ const checkoutForm = document.getElementById("checkout-form");
 const orderResult = document.getElementById("order-result");
 
 const personalizer = document.getElementById("personalizer");
+const personalizationCards = document.getElementById("personalization-cards");
 const formatOptions = document.getElementById("format-options");
 const photoUpload = document.getElementById("photo-upload");
 const replacePhoto = document.getElementById("replace-photo");
@@ -103,9 +107,10 @@ function renderCart() {
   const entries = Array.from(cart.entries());
   const count = entries.reduce((total, [, entry]) => total + entry.quantity, 0);
 
+  const hasUnpersonalizedItems = entries.some(([, entry]) => entry.kind === "standard");
   cartCount.textContent = count;
   summaryCount.textContent = count;
-  calculateButton.disabled = entries.length === 0;
+  calculateButton.disabled = entries.length === 0 || hasUnpersonalizedItems;
 
   if (!entries.length) {
     cartItems.innerHTML = '<p class="empty-cart">Your bag is currently empty. Let\'s find something lovely.</p>';
@@ -153,6 +158,7 @@ function renderCart() {
     }).join("");
   }
 
+  renderPersonalizationCards();
   invalidateQuote();
 }
 
@@ -166,7 +172,6 @@ function getOrderItems() {
         personalization: {
           formatId: personalization.formatId,
           border: personalization.border,
-          copiesPerPhoto: personalization.copiesPerPhoto,
           photos: personalization.photos.map(photo => ({
             reference: photo.reference,
             caption: photo.caption || "",
@@ -238,6 +243,11 @@ cartItems.addEventListener("change", event => {
 });
 
 calculateButton.addEventListener("click", async () => {
+  const hasUnpersonalizedItems = Array.from(cart.values()).some(entry => entry.kind === "standard");
+  if (hasUnpersonalizedItems) {
+    quoteResult.innerHTML = '<p class="error-message">Personalize every Shopping Bag variation before checkout.</p>';
+    return;
+  }
   calculateButton.disabled = true;
   calculateButton.textContent = "CALCULATING...";
   try {
@@ -267,7 +277,8 @@ calculateButton.addEventListener("click", async () => {
     quoteResult.innerHTML = `<p class="error-message">${error.message}</p>`;
     checkoutForm.hidden = true;
   } finally {
-    calculateButton.disabled = cart.size === 0;
+    const hasUnpersonalizedItems = Array.from(cart.values()).some(entry => entry.kind === "standard");
+    calculateButton.disabled = cart.size === 0 || hasUnpersonalizedItems;
     calculateButton.textContent = "CALCULATE ORDER";
   }
 });
@@ -317,6 +328,7 @@ checkoutForm.addEventListener("submit", async event => {
   }
 });
 
+if (false) {
 function renderFormats() {
   formatOptions.innerHTML = products.map(product => {
     const type = product.id === "square-instant" ? "square" : product.id === "mini-instant" ? "mini" : "wide";
@@ -635,14 +647,409 @@ personalizationSummary.addEventListener("click", event => {
   }
 });
 
+}
+
+const cardReplaceInput = document.createElement("input");
+cardReplaceInput.type = "file";
+cardReplaceInput.accept = ".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp";
+cardReplaceInput.hidden = true;
+document.body.appendChild(cardReplaceInput);
+let replacingCardPhoto = null;
+
+function escapePersonalizationHtml(value) {
+  return String(value || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function ensurePersonalizationDraft(productId) {
+  if (!personalizationDrafts.has(productId)) {
+    personalizationDrafts.set(productId, {
+      formatId: productId,
+      border: "classic-white",
+      photos: []
+    });
+  }
+  return personalizationDrafts.get(productId);
+}
+
+function getRemainingStandardQuantity(productId) {
+  const entry = cart.get(`standard:${productId}`);
+  return entry ? entry.quantity : 0;
+}
+
+function getCartPersonalizedSets(productId) {
+  return Array.from(cart.entries()).filter(([, entry]) =>
+    entry.kind === "personalized" && entry.productId === productId
+  );
+}
+
+function buildCardLivePreview(productId, draft) {
+  const product = products.find(item => item.id === productId);
+  if (!product) return "";
+
+  const format = productId === "square-instant"
+    ? "square"
+    : productId === "mini-instant"
+      ? "mini"
+      : "wide";
+  const activeIndex = activeCardPhotoIndices.get(productId) || 0;
+  const photo = draft.photos[activeIndex] || draft.photos[0] || null;
+  const border = photo ? (photo.border || draft.border) : draft.border;
+  const borderClass = border === "minimal-border"
+    ? "minimal-border"
+    : border === "full-photo"
+      ? "full-photo"
+      : "classic-white";
+  const caption = photo
+    ? [photo.caption, photo.date, photo.message].filter(Boolean).join("  ·  ")
+    : "";
+
+  const photoButtons = draft.photos.map((_, index) => `
+    <button type="button" class="preview-photo-button ${index === activeIndex ? "selected" : ""}" data-card-action="preview-photo" data-product-id="${productId}" data-photo-index="${index}">
+      Photo ${index + 1}
+    </button>
+  `).join("");
+
+  return `
+    <div class="card-live-preview" data-live-preview="${productId}">
+      <p class="eyebrow">LIVE PREVIEW</p>
+      <div class="card-preview-stage">
+        <div class="card-preview-frame ${format} ${borderClass}">
+          <div class="card-preview-image">
+            ${photo
+              ? `<img src="${photo.previewUrl}" alt="${product.name} live preview" style="transform:scale(${Number(photo.zoom) || 1});object-position:${Number(photo.positionX) || 50}% ${Number(photo.positionY) || 50}%">`
+              : `<div class="card-preview-placeholder">Upload a photo</div>`}
+          </div>
+          ${caption ? `<div class="card-preview-caption">${escapePersonalizationHtml(caption)}</div>` : ""}
+        </div>
+      </div>
+      ${draft.photos.length > 1 ? `<div class="preview-photo-switcher">${photoButtons}</div>` : ""}
+    </div>
+  `;
+}
+
+function updateCardLivePreview(productId) {
+  const preview = personalizationCards.querySelector(`[data-live-preview="${productId}"]`);
+  if (!preview) return;
+  const draft = ensurePersonalizationDraft(productId);
+  preview.outerHTML = buildCardLivePreview(productId, draft).trim();
+}
+
+function renderPersonalizationCards() {
+  if (!personalizationCards) return;
+
+  const productIds = new Set();
+  cart.forEach(entry => productIds.add(entry.productId));
+
+  if (!productIds.size) {
+    personalizationCards.innerHTML = '<p class="empty-cart">Add a print variation to your Shopping Bag to start personalizing.</p>';
+    return;
+  }
+
+  personalizationCards.innerHTML = Array.from(productIds).map(productId => {
+    const product = products.find(item => item.id === productId);
+    if (!product) return "";
+
+    const draft = ensurePersonalizationDraft(productId);
+    const remaining = getRemainingStandardQuantity(productId);
+    const editingEntry = editingCartKey ? cart.get(editingCartKey) : null;
+    const isEditing = editingEntry && editingEntry.productId === productId;
+    const personalizedSets = getCartPersonalizedSets(productId);
+    const setCount = personalizedSets.length;
+
+    const photoList = draft.photos.map((photo, index) => `
+      <div class="personalization-photo" data-photo-index="${index}" data-product-id="${productId}">
+        <img src="${photo.previewUrl}" alt="${product.name} photo ${index + 1}">
+        <div class="personalization-photo-fields">
+          <input type="text" maxlength="40" data-photo-field="caption" value="${escapePersonalizationHtml(photo.caption)}" placeholder="Caption">
+          <input type="text" maxlength="20" data-photo-field="date" value="${escapePersonalizationHtml(photo.date)}" placeholder="Date">
+          <input type="text" maxlength="80" data-photo-field="message" value="${escapePersonalizationHtml(photo.message)}" placeholder="Name or message">
+          <label>Zoom <input type="range" min="1" max="3" step="0.1" data-photo-field="zoom" value="${photo.zoom}"></label>
+          <label>Horizontal <input type="range" min="0" max="100" step="1" data-photo-field="positionX" value="${photo.positionX}"></label>
+          <label>Vertical <input type="range" min="0" max="100" step="1" data-photo-field="positionY" value="${photo.positionY}"></label>
+        </div>
+        <div class="personalization-photo-actions">
+          <button type="button" data-card-action="preview-photo" data-product-id="${productId}" data-photo-index="${index}">Preview</button>
+          <button type="button" data-card-action="replace-photo" data-product-id="${productId}" data-photo-index="${index}">Replace</button>
+          <button type="button" data-card-action="remove-photo" data-product-id="${productId}" data-photo-index="${index}">Remove</button>
+        </div>
+      </div>
+    `).join("");
+
+    const existingSetsText = personalizedSets.map(([cartKey, entry], index) => `
+      <button type="button" class="personalized-set-link" data-card-action="edit-set" data-cart-key="${cartKey}" data-product-id="${productId}">
+        Set ${index + 1}: ${entry.quantity} print${entry.quantity === 1 ? "" : "s"}
+      </button>
+    `).join("");
+
+    return `
+      <article class="personalization-card" data-product-id="${productId}">
+        ${buildCardLivePreview(productId, draft)}
+        <div class="personalization-card-header">
+          <div>
+            <p class="eyebrow">${setCount ? `${setCount} SAVED SET${setCount === 1 ? "" : "S"}` : "NOT PERSONALIZED"}</p>
+            <h3>${product.name}</h3>
+          </div>
+          <strong>${remaining ? `${remaining} piece${remaining === 1 ? "" : "s"} remaining` : "Set complete"}</strong>
+        </div>
+        <p class="personalization-rule">Maximum of 10 photos per set. To order more than 10 prints, save this set, then create another set.</p>
+        <div class="personalized-set-list">${existingSetsText}</div>
+        ${remaining > 0 || isEditing ? `
+          <label class="upload-drop card-upload" for="card-upload-${productId}">
+            <strong>Upload Photos</strong>
+            <span>JPG, PNG or WebP · up to 10 MB each</span>
+          </label>
+          <input id="card-upload-${productId}" type="file" data-card-upload="${productId}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
+          <label class="control-label" for="card-border-${productId}">Border style</label>
+          <select id="card-border-${productId}" class="personalizer-select" data-card-border="${productId}">
+            <option value="classic-white" ${draft.border === "classic-white" ? "selected" : ""}>Classic White</option>
+            <option value="minimal-border" ${draft.border === "minimal-border" ? "selected" : ""}>Minimal Border</option>
+            <option value="full-photo" ${draft.border === "full-photo" ? "selected" : ""}>Full Photo / No Caption Area</option>
+          </select>
+          <p class="physical-count">${draft.photos.length} uploaded · ${draft.photos.length} physical print${draft.photos.length === 1 ? "" : "s"}</p>
+          <div class="personalization-photo-list">${photoList}</div>
+          <button type="button" class="primary-button" data-card-action="save-set" data-product-id="${productId}" ${draft.photos.length < 1 ? "disabled" : ""}>Save Personalized Set</button>
+        ` : `
+          <button type="button" class="secondary-button" data-card-action="create-set" data-product-id="${productId}">Create Another Set</button>
+        `}
+      </article>
+    `;
+  }).join("");
+}
+
+personalizationCards.addEventListener("change", async event => {
+  const uploadInput = event.target.closest("[data-card-upload]");
+  const borderSelect = event.target.closest("[data-card-border]");
+
+  if (borderSelect) {
+    const productId = borderSelect.dataset.cardBorder;
+    const draft = ensurePersonalizationDraft(productId);
+    draft.border = borderSelect.value;
+    draft.photos.forEach(photo => { photo.border = borderSelect.value; });
+    updateCardLivePreview(productId);
+    return;
+  }
+
+  if (!uploadInput) return;
+  const productId = uploadInput.dataset.cardUpload;
+  const draft = ensurePersonalizationDraft(productId);
+  const remaining = getRemainingStandardQuantity(productId);
+  const files = Array.from(uploadInput.files || []);
+  uploadInput.value = "";
+  if (!files.length) return;
+
+  const attemptedCount = draft.photos.length + files.length;
+
+  if (attemptedCount > 10) {
+    quoteResult.innerHTML = '<p class="error-message">Maximum of 10 photos per set. Save this set, then create another set.</p>';
+    return;
+  }
+
+  if (!editingCartKey && attemptedCount > remaining) {
+    quoteResult.innerHTML = `<p class="error-message">You currently have ${remaining} piece${remaining === 1 ? "" : "s"} of this variation in your bag, but you're trying to upload ${attemptedCount} photos. Please add ${attemptedCount - remaining} more piece${attemptedCount - remaining === 1 ? "" : "s"} to your bag or remove an extra photo.</p>`;
+    return;
+  }
+
+  for (const file of files) {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      quoteResult.innerHTML = `<p class="error-message">${file.name} is not a supported JPG, PNG, or WebP image.</p>`;
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      quoteResult.innerHTML = `<p class="error-message">${file.name} is larger than 10 MB.</p>`;
+      return;
+    }
+  }
+
+  const formData = new FormData();
+  files.forEach(file => formData.append("photos", file));
+  try {
+    const response = await fetch("/api/personalizations/upload", { method: "POST", body: formData });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message);
+    data.photos.forEach((uploaded, index) => {
+      draft.photos.push({
+        reference: uploaded.reference,
+        previewUrl: URL.createObjectURL(files[index]),
+        caption: "",
+        date: "",
+        message: "",
+        border: draft.border,
+        zoom: 1,
+        positionX: 50,
+        positionY: 50
+      });
+    });
+    activeCardPhotoIndices.set(productId, draft.photos.length - 1);
+    renderPersonalizationCards();
+  } catch (error) {
+    quoteResult.innerHTML = `<p class="error-message">${error.message}</p>`;
+  }
+});
+
+personalizationCards.addEventListener("input", event => {
+  const field = event.target.closest("[data-photo-field]");
+  if (!field) return;
+  const photoEditor = event.target.closest("[data-photo-index]");
+  const productId = photoEditor.dataset.productId;
+  const index = Number(photoEditor.dataset.photoIndex);
+  const draft = ensurePersonalizationDraft(productId);
+  const photoField = field.dataset.photoField;
+  draft.photos[index][photoField] = ["caption", "date", "message"].includes(photoField)
+    ? field.value
+    : Number(field.value);
+  activeCardPhotoIndices.set(productId, index);
+  updateCardLivePreview(productId);
+});
+
+personalizationCards.addEventListener("click", event => {
+  const actionButton = event.target.closest("[data-card-action]");
+  if (!actionButton) return;
+  const action = actionButton.dataset.cardAction;
+  const productId = actionButton.dataset.productId;
+  const draft = ensurePersonalizationDraft(productId);
+
+  if (action === "preview-photo") {
+    activeCardPhotoIndices.set(productId, Number(actionButton.dataset.photoIndex));
+    updateCardLivePreview(productId);
+  }
+
+  if (action === "remove-photo") {
+    const index = Number(actionButton.dataset.photoIndex);
+    if (!Number.isSafeInteger(index) || !draft.photos[index]) return;
+
+    URL.revokeObjectURL(draft.photos[index].previewUrl);
+    draft.photos.splice(index, 1);
+
+    const currentIndex = activeCardPhotoIndices.get(productId) || 0;
+    const nextIndex = draft.photos.length
+      ? Math.min(index < currentIndex ? currentIndex - 1 : currentIndex, draft.photos.length - 1)
+      : 0;
+    activeCardPhotoIndices.set(productId, nextIndex);
+    renderPersonalizationCards();
+  }
+
+  if (action === "replace-photo") {
+    const index = Number(actionButton.dataset.photoIndex);
+    if (!Number.isSafeInteger(index) || !draft.photos[index]) return;
+    replacingCardPhoto = { productId, index };
+    cardReplaceInput.click();
+  }
+
+  if (action === "edit-set") {
+    const entry = cart.get(actionButton.dataset.cartKey);
+    if (!entry) return;
+    personalizationDrafts.set(productId, JSON.parse(JSON.stringify(entry.personalization)));
+    activeCardPhotoIndices.set(productId, 0);
+    editingCartKey = actionButton.dataset.cartKey;
+    renderPersonalizationCards();
+  }
+
+  if (action === "create-set") {
+    draft.photos = [];
+    editingCartKey = null;
+    const standardKey = `standard:${productId}`;
+    const entry = cart.get(standardKey) || { kind: "standard", productId, quantity: 0 };
+    entry.quantity += 1;
+    cart.set(standardKey, entry);
+    renderCart();
+    renderProducts();
+  }
+
+  if (action === "save-set") {
+    if (!draft.photos.length || draft.photos.length > 10) {
+      quoteResult.innerHTML = '<p class="error-message">Upload between 1 and 10 photos for each personalized set.</p>';
+      return;
+    }
+
+    if (editingCartKey) {
+      const entry = cart.get(editingCartKey);
+      if (entry) {
+        entry.quantity = draft.photos.length;
+        entry.personalization = JSON.parse(JSON.stringify(draft));
+      }
+      editingCartKey = null;
+    } else {
+      const remaining = getRemainingStandardQuantity(productId);
+      if (draft.photos.length > remaining) {
+        quoteResult.innerHTML = '<p class="error-message">This set exceeds the remaining pieces in the Shopping Bag.</p>';
+        return;
+      }
+      const cartKey = `personalized:${crypto.randomUUID()}`;
+      cart.set(cartKey, {
+        kind: "personalized",
+        setId: `SET-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+        personalizationStatus: "complete",
+        productId,
+        quantity: draft.photos.length,
+        personalization: JSON.parse(JSON.stringify(draft))
+      });
+      const standardKey = `standard:${productId}`;
+      const standardEntry = cart.get(standardKey);
+      standardEntry.quantity -= draft.photos.length;
+      if (standardEntry.quantity <= 0) cart.delete(standardKey);
+    }
+
+    personalizationDrafts.set(productId, { formatId: productId, border: "classic-white", photos: [] });
+    renderCart();
+    renderProducts();
+  }
+});
+
+cardReplaceInput.addEventListener("change", async event => {
+  const file = event.target.files && event.target.files[0];
+  event.target.value = "";
+  if (!file || !replacingCardPhoto) return;
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    quoteResult.innerHTML = `<p class="error-message">${file.name} is not a supported JPG, PNG, or WebP image.</p>`;
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    quoteResult.innerHTML = `<p class="error-message">${file.name} is larger than 10 MB.</p>`;
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("photos", file);
+  try {
+    const response = await fetch("/api/personalizations/upload", { method: "POST", body: formData });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message);
+    const draft = ensurePersonalizationDraft(replacingCardPhoto.productId);
+    const photo = draft.photos[replacingCardPhoto.index];
+    URL.revokeObjectURL(photo.previewUrl);
+    photo.reference = data.photos[0].reference;
+    photo.previewUrl = URL.createObjectURL(file);
+    const replacedIndex = replacingCardPhoto.index;
+    activeCardPhotoIndices.set(replacingCardPhoto.productId, replacedIndex);
+    renderPersonalizationCards();
+  } catch (error) {
+    quoteResult.innerHTML = `<p class="error-message">${error.message}</p>`;
+  } finally {
+    replacingCardPhoto = null;
+  }
+});
+
+document.getElementById("open-personalizer").addEventListener("click", () => {
+  personalizer.hidden = false;
+  renderPersonalizationCards();
+  personalizer.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+document.getElementById("close-personalizer").addEventListener("click", () => {
+  personalizer.hidden = true;
+});
+
 async function loadProducts() {
   const response = await fetch(`${API}/products`);
   const data = await response.json();
   if (!response.ok || !data.success) throw new Error("Unable to load products.");
   products = data.products;
   renderProducts();
-  if (!personalizationDraft) personalizationDraft = createDraft();
-  renderFormats();
+  renderPersonalizationCards();
 }
 
 async function initialize() {
