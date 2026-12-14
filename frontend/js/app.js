@@ -273,7 +273,6 @@ calculateButton.addEventListener("click", async () => {
       if (subtotal) subtotal.textContent = money(item.subtotal);
     });
     quoteResult.innerHTML = `
-      <p class="success-message">✓ Calculated by ${data.calculationEngine}</p>
       ${data.items.map(item => `
         <div class="summary-line"><span>${item.name} × ${item.quantity}</span><strong>${money(item.subtotal)}</strong></div>
       `).join("")}
@@ -852,9 +851,8 @@ function buildCardLivePreview(productId, draft) {
     : border === "full-photo"
       ? "full-photo"
       : "classic-white";
-  const caption = photo
-    ? [photo.caption, photo.date, photo.message].filter(Boolean).join("  ·  ")
-    : "";
+  const previewTextFields = ["caption", "date", "message"];
+  const hasPreviewText = photo && previewTextFields.some(field => photo[field]);
 
   const photoButtons = draft.photos.map((_, index) => `
     <button type="button" class="preview-photo-button ${index === activeIndex ? "selected" : ""}" data-card-action="preview-photo" data-product-id="${productId}" data-photo-index="${index}">
@@ -869,10 +867,14 @@ function buildCardLivePreview(productId, draft) {
         <div class="card-preview-frame ${format} ${borderClass}">
           <div class="card-preview-image">
             ${photo
-              ? `<img src="${photo.previewUrl}" alt="${product.name} live preview" style="transform:scale(${Number(photo.zoom) || 1});object-position:${Number(photo.positionX) || 50}% ${Number(photo.positionY) || 50}%">`
+              ? `<img src="${photo.previewUrl}" alt="${product.name} live preview" style="transform:scale(${Number(photo.zoom) || 1});object-position:${Number(photo.positionX ?? 50)}% ${Number(photo.positionY ?? 50)}%">`
               : `<div class="card-preview-placeholder">Upload a photo</div>`}
           </div>
-          ${caption ? `<div class="card-preview-caption">${escapePersonalizationHtml(caption)}</div>` : ""}
+          <div class="card-preview-caption" ${hasPreviewText ? "" : "hidden"}>
+            <span data-preview-field="caption">${escapePersonalizationHtml(photo?.caption)}</span>
+            <span data-preview-field="date">${escapePersonalizationHtml(photo?.date)}</span>
+            <span data-preview-field="message">${escapePersonalizationHtml(photo?.message)}</span>
+          </div>
         </div>
       </div>
       ${draft.photos.length > 1 ? `<div class="preview-photo-switcher">${photoButtons}</div>` : ""}
@@ -885,6 +887,20 @@ function updateCardLivePreview(productId) {
   if (!preview) return;
   const draft = ensurePersonalizationDraft(productId);
   preview.outerHTML = buildCardLivePreview(productId, draft).trim();
+}
+
+function updateCardLivePreviewText(productId, photo) {
+  const preview = personalizationCards.querySelector(`[data-live-preview="${productId}"]`);
+  if (!preview) return;
+
+  const caption = preview.querySelector(".card-preview-caption");
+  if (!caption) return;
+
+  ["caption", "date", "message"].forEach(field => {
+    const text = caption.querySelector(`[data-preview-field="${field}"]`);
+    if (text) text.textContent = photo[field] || "";
+  });
+  caption.hidden = !["caption", "date", "message"].some(field => photo[field]);
 }
 
 function renderPersonalizationCards() {
@@ -914,7 +930,6 @@ function renderPersonalizationCards() {
         <img src="${photo.previewUrl}" alt="${product.name} photo ${index + 1}">
         <div class="personalization-photo-controls">
           <div class="personalization-photo-fields">
-            <input type="text" maxlength="40" data-photo-field="caption" value="${escapePersonalizationHtml(photo.caption)}" placeholder="Caption">
             <input type="text" maxlength="20" data-photo-field="date" value="${escapePersonalizationHtml(photo.date)}" placeholder="Date">
             <input type="text" maxlength="80" data-photo-field="message" value="${escapePersonalizationHtml(photo.message)}" placeholder="Name or message">
           </div>
@@ -940,52 +955,54 @@ function renderPersonalizationCards() {
 
     return `
       <article class="personalization-card" data-product-id="${productId}">
-        ${buildCardLivePreview(productId, draft)}
         <div class="personalization-card-header">
           <div>
-            <p class="eyebrow">${setCount ? `${setCount} SAVED SET${setCount === 1 ? "" : "S"}` : "NOT PERSONALIZED"}</p>
+            <p class="eyebrow">${setCount ? `${setCount} SAVED SET${setCount === 1 ? "" : "S"}` : "GET IT PERSONALIZED"}</p>
             <h3>${product.name}</h3>
           </div>
           <strong>${remaining ? `${remaining} piece${remaining === 1 ? "" : "s"} remaining` : "Set complete"}</strong>
         </div>
-        <p class="personalization-rule">Maximum of 10 photos per set. To order more than 10 prints, save this set, then create another set.</p>
-        <div class="personalized-set-list">${existingSetsText}</div>
-        ${remaining > 0 || isEditing ? `
-          <section class="personalization-step personalization-step-upload" aria-labelledby="upload-step-${productId}">
-            <div class="personalization-step-heading">
-              <span class="personalization-step-number">STEP 01</span>
-              <h4 id="upload-step-${productId}">Upload Your Photos</h4>
-            </div>
-            <label class="upload-drop card-upload" for="card-upload-${productId}">
-              <strong>Choose photos to upload</strong>
-              <span>JPG, PNG or WebP · up to 10 MB each</span>
-            </label>
-            <input id="card-upload-${productId}" type="file" data-card-upload="${productId}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
-          </section>
-          <section class="personalization-step personalization-step-border" aria-labelledby="border-step-${productId}">
-            <div class="personalization-step-heading">
-              <span class="personalization-step-number">STEP 02</span>
-              <h4 id="border-step-${productId}">Choose Your Border Style</h4>
-            </div>
-            <label class="control-label" for="card-border-${productId}">Border style <span>Customize the finish of your print</span></label>
-            <select id="card-border-${productId}" class="personalizer-select" data-card-border="${productId}">
-              <option value="classic-white" ${draft.border === "classic-white" ? "selected" : ""}>Classic White</option>
-              <option value="minimal-border" ${draft.border === "minimal-border" ? "selected" : ""}>Minimal Border</option>
-              <option value="full-photo" ${draft.border === "full-photo" ? "selected" : ""}>Full Photo / No Caption Area</option>
-            </select>
-          </section>
-          <section class="personalization-step personalization-step-photos" aria-labelledby="photos-step-${productId}">
-            <div class="personalization-step-heading">
-              <span class="personalization-step-number">STEP 03</span>
-              <h4 id="photos-step-${productId}">Customize Each Photo</h4>
-            </div>
-            <p class="physical-count">${draft.photos.length} uploaded · ${draft.photos.length} physical print${draft.photos.length === 1 ? "" : "s"}</p>
-            <div class="personalization-photo-list">${photoList}</div>
-          </section>
-          <button type="button" class="primary-button" data-card-action="save-set" data-product-id="${productId}" ${draft.photos.length < 1 ? "disabled" : ""}>Save Personalized Set</button>
-        ` : `
-          <button type="button" class="secondary-button" data-card-action="create-set" data-product-id="${productId}">Create Another Set</button>
-        `}
+        ${buildCardLivePreview(productId, draft)}
+        <div class="personalization-card-body">
+          <p class="personalization-rule">Maximum of 10 photos per set. To order more than 10 prints, save this set, then create another set.</p>
+          <div class="personalized-set-list">${existingSetsText}</div>
+          ${remaining > 0 || isEditing ? `
+            <section class="personalization-step personalization-step-upload" aria-labelledby="upload-step-${productId}">
+              <div class="personalization-step-heading">
+                <span class="personalization-step-number">STEP 01</span>
+                <h4 id="upload-step-${productId}">Upload Your Photos</h4>
+              </div>
+              <label class="upload-drop card-upload" for="card-upload-${productId}">
+                <strong>Choose photos to upload</strong>
+                <span>JPG, PNG or WebP · up to 10 MB each</span>
+              </label>
+              <input id="card-upload-${productId}" type="file" data-card-upload="${productId}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
+            </section>
+            <section class="personalization-step personalization-step-border" aria-labelledby="border-step-${productId}">
+              <div class="personalization-step-heading">
+                <span class="personalization-step-number">STEP 02</span>
+                <h4 id="border-step-${productId}">Choose Your Border Style</h4>
+              </div>
+              <label class="control-label" for="card-border-${productId}">Border style <span>Customize the finish of your print</span></label>
+              <select id="card-border-${productId}" class="personalizer-select" data-card-border="${productId}">
+                <option value="classic-white" ${draft.border === "classic-white" ? "selected" : ""}>Classic White</option>
+                <option value="minimal-border" ${draft.border === "minimal-border" ? "selected" : ""}>Minimal Border</option>
+                <option value="full-photo" ${draft.border === "full-photo" ? "selected" : ""}>Full Photo / No Caption Area</option>
+              </select>
+            </section>
+            <section class="personalization-step personalization-step-photos" aria-labelledby="photos-step-${productId}">
+              <div class="personalization-step-heading">
+                <span class="personalization-step-number">STEP 03</span>
+                <h4 id="photos-step-${productId}">Customize Each Photo</h4>
+              </div>
+              <p class="physical-count">${draft.photos.length} uploaded · ${draft.photos.length} physical print${draft.photos.length === 1 ? "" : "s"}</p>
+              <div class="personalization-photo-list">${photoList}</div>
+            </section>
+            <button type="button" class="primary-button" data-card-action="save-set" data-product-id="${productId}" ${draft.photos.length < 1 ? "disabled" : ""}>Save Personalized Set</button>
+          ` : `
+            <button type="button" class="secondary-button" data-card-action="create-set" data-product-id="${productId}">Create Another Set</button>
+          `}
+        </div>
       </article>
     `;
   }).join("");
@@ -1072,8 +1089,14 @@ personalizationCards.addEventListener("input", event => {
   draft.photos[index][photoField] = ["caption", "date", "message"].includes(photoField)
     ? field.value
     : Number(field.value);
+  const selectedPhotoIndex = activeCardPhotoIndices.get(productId) || 0;
   activeCardPhotoIndices.set(productId, index);
-  updateCardLivePreview(productId);
+
+  if (["caption", "date", "message"].includes(photoField) && selectedPhotoIndex === index) {
+    updateCardLivePreviewText(productId, draft.photos[index]);
+  } else {
+    updateCardLivePreview(productId);
+  }
 });
 
 personalizationCards.addEventListener("click", event => {
